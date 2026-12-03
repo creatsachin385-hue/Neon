@@ -23,20 +23,36 @@ public class DragAccessibilityService extends AccessibilityService {
         instance = this;
     }
 
-    public void performDragHeadshot(float startX, float startY, float dragDistancePx, int durationMs) {
-        float endY = Math.max(0f, startY - dragDistancePx);
+    public void performDragHeadshot(float startX, float startY, float dragDistancePx, int durationMs, Runnable onFinished) {
+        float endY = Math.max(10f, startY - dragDistancePx);
 
         Path path = new Path();
         path.moveTo(startX, startY);
         path.lineTo(startX, endY);
 
         GestureDescription.StrokeDescription stroke =
-                new GestureDescription.StrokeDescription(path, 0, Math.max(20, durationMs));
+                new GestureDescription.StrokeDescription(path, 0, Math.max(40, durationMs));
         GestureDescription gesture = new GestureDescription.Builder()
                 .addStroke(stroke)
                 .build();
 
-        dispatchGesture(gesture, null, null);
+        boolean dispatched = dispatchGesture(gesture, new GestureResultCallback() {
+            @Override
+            public void onCompleted(GestureDescription gestureDescription) {
+                super.onCompleted(gestureDescription);
+                if (onFinished != null) onFinished.run();
+            }
+
+            @Override
+            public void onCancelled(GestureDescription gestureDescription) {
+                super.onCancelled(gestureDescription);
+                if (onFinished != null) onFinished.run();
+            }
+        }, null);
+
+        if (!dispatched && onFinished != null) {
+            onFinished.run();
+        }
     }
 
     @Override
