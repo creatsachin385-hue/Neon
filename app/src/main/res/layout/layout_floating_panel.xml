@@ -103,7 +103,7 @@
     <!-- Scrollable Content Container -->
     <ScrollView
         android:layout_width="match_parent"
-        android:layout_height="220dp"
+        android:layout_height="240dp"
         android:layout_marginTop="10dp"
         android:scrollbars="none">
 
@@ -118,11 +118,20 @@
                 android:layout_height="wrap_content"
                 android:orientation="vertical">
 
-                <Switch android:id="@+id/swHookAob" android:layout_width="match_parent" android:layout_height="36dp" android:text="Hook AOB" android:textColor="#EEEEEE" />
-                <Switch android:id="@+id/swDragHeadshot" android:layout_width="match_parent" android:layout_height="36dp" android:text="Drag Headshot / Aimbot" android:textColor="#EEEEEE" />
-                <Switch android:id="@+id/swNoRecoil" android:layout_width="match_parent" android:layout_height="36dp" android:text="No Recoil" android:textColor="#EEEEEE" />
-                <Switch android:id="@+id/swNoReload" android:layout_width="match_parent" android:layout_height="36dp" android:text="No Reload" android:textColor="#EEEEEE" />
-                <Switch android:id="@+id/swIgnoreKnock" android:layout_width="match_parent" android:layout_height="36dp" android:text="Ignore Knock" android:textColor="#EEEEEE" />
+                <Switch android:id="@+id/swDragHeadshot" android:layout_width="match_parent" android:layout_height="36dp" android:text="Drag Headshot Dot" android:textColor="#EEEEEE" />
+                <Switch android:id="@+id/swLockDot" android:layout_width="match_parent" android:layout_height="36dp" android:text="Lock Fire Dot (Instant Drag)" android:textColor="#00F0FF" />
+                <Switch android:id="@+id/swCrosshair" android:layout_width="match_parent" android:layout_height="36dp" android:checked="true" android:text="Center Crosshair (+)" android:textColor="#EEEEEE" />
+
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="6dp"
+                    android:gravity="center_vertical"
+                    android:orientation="horizontal">
+                    <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="Drag Power: " android:textColor="#00F0FF" android:textSize="12sp" />
+                    <SeekBar android:id="@+id/seekDragPower" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:max="600" android:progress="380" />
+                    <TextView android:id="@+id/tvDragPowerVal" android:layout_width="38dp" android:layout_height="wrap_content" android:gravity="end" android:text="380" android:textColor="#FFFFFF" android:textSize="12sp" />
+                </LinearLayout>
 
                 <LinearLayout
                     android:layout_width="match_parent"
@@ -132,7 +141,7 @@
                     android:orientation="horizontal">
                     <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="Aim FOV: " android:textColor="#FF4D5A" android:textSize="12sp" />
                     <SeekBar android:id="@+id/seekAimFov" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:max="360" android:progress="120" />
-                    <TextView android:id="@+id/tvAimFovVal" android:layout_width="36dp" android:layout_height="wrap_content" android:gravity="end" android:text="120" android:textColor="#FFFFFF" android:textSize="12sp" />
+                    <TextView android:id="@+id/tvAimFovVal" android:layout_width="38dp" android:layout_height="wrap_content" android:gravity="end" android:text="120" android:textColor="#FFFFFF" android:textSize="12sp" />
                 </LinearLayout>
             </LinearLayout>
 
