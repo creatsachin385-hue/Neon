@@ -4,18 +4,16 @@ import android.app.Notification;
 import android.app.NotificationChannel;
 import android.app.NotificationManager;
 import android.app.Service;
-import android.content.ComponentName;
 import android.content.Intent;
-import android.content.ServiceConnection;
 import android.content.SharedPreferences;
-import android.content.pm.PackageManager;
 import android.content.pm.ServiceInfo;
 import android.graphics.Color;
 import android.graphics.PixelFormat;
 import android.graphics.drawable.GradientDrawable;
 import android.os.Build;
+import android.os.Handler;
 import android.os.IBinder;
-import android.os.RemoteException;
+import android.os.Looper;
 import android.view.Gravity;
 import android.view.LayoutInflater;
 import android.view.MotionEvent;
@@ -27,7 +25,6 @@ import android.widget.TextView;
 import android.widget.Toast;
 
 import androidx.core.app.NotificationCompat;
-import rikka.shizuku.Shizuku;
 
 public class OverlayService extends Service {
 
@@ -37,6 +34,7 @@ public class OverlayService extends Service {
 
     private WindowManager windowManager;
     private SharedPreferences prefs;
+    private final Handler mainHandler = new Handler(Looper.getMainLooper());
 
     private View panelView;
     private EspOverlayView espOverlayView;
@@ -45,31 +43,11 @@ public class OverlayService extends Service {
     private WindowManager.LayoutParams panelParams;
     private WindowManager.LayoutParams dotParams;
 
-    private IShizukuInputService shizukuInputService;
     private boolean dragHeadshotEnabled = false;
+    private boolean isSwiping = false;
 
     private float dragDistancePx = 180f;
-    private int dragDurationMs = 65;
-
-    private final Shizuku.UserServiceArgs userServiceArgs =
-            new Shizuku.UserServiceArgs(new ComponentName(BuildConfig.APPLICATION_ID, ShizukuInputService.class.getName()))
-                    .daemon(false)
-                    .processNameSuffix("shizuku_input")
-                    .debuggable(false)
-                    .version(1);
-
-    private final ServiceConnection shizukuConnection = new ServiceConnection() {
-        @Override
-        public void onServiceConnected(ComponentName name, IBinder service) {
-            shizukuInputService = IShizukuInputService.Stub.asInterface(service);
-            Toast.makeText(OverlayService.this, "Shizuku Engine Ready", Toast.LENGTH_SHORT).show();
-        }
-
-        @Override
-        public void onServiceDisconnected(ComponentName name) {
-            shizukuInputService = null;
-        }
-    };
+    private int dragDurationMs = 60;
 
     @Override
     public void onCreate() {
@@ -87,7 +65,6 @@ public class OverlayService extends Service {
         setupEspCanvasLayer();
         setupFloatingPanel();
         setupDraggableTargetDot();
-        bindShizukuService();
     }
 
     private void startForegroundServiceNotification() {
@@ -99,7 +76,7 @@ public class OverlayService extends Service {
 
         Notification notification = new NotificationCompat.Builder(this, CHANNEL_ID)
                 .setContentTitle("RT ZENE Active")
-                .setContentText("Shizuku Floating Panel Running")
+                .setContentText("Accessibility Touch Engine Running")
                 .setSmallIcon(android.R.drawable.ic_menu_compass)
                 .build();
 
@@ -141,7 +118,8 @@ public class OverlayService extends Service {
         dotParams = new WindowManager.LayoutParams(
                 110, 110,
                 WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
-                WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE,
+                WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
+                        | WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
                 PixelFormat.TRANSLUCENT
         );
         dotParams.gravity = Gravity.TOP | Gravity.START;
@@ -155,6 +133,7 @@ public class OverlayService extends Service {
 
             @Override
             public boolean onTouch(View v, MotionEvent event) {
+                if (isSwiping) return false;
                 switch (event.getAction()) {
                     case MotionEvent.ACTION_DOWN:
                         initX = dotParams.x;
@@ -165,19 +144,21 @@ public class OverlayService extends Service {
                         return true;
 
                     case MotionEvent.ACTION_MOVE:
-                        dotParams.x = initX + (int) (event.getRawX() - touchX);
-                        dotParams.y = initY + (int) (event.getRawY() - touchY);
-                        windowManager.updateViewLayout(targetDotView, dotParams);
+                        float moveDx = Math.abs(event.getRawX() - touchX);
+                        float moveDy = Math.abs(event.getRawY() - touchY);
+                        if (moveDx > 15 || moveDy > 15) {
+                            dotParams.x = initX + (int) (event.getRawX() - touchX);
+                            dotParams.y = initY + (int) (event.getRawY() - touchY);
+                            windowManager.updateViewLayout(targetDotView, dotParams);
+                        }
                         return true;
 
                     case MotionEvent.ACTION_UP:
                         float dx = Math.abs(event.getRawX() - touchX);
                         float dy = Math.abs(event.getRawY() - touchY);
-                        if (dx < 12 && dy < 12 && (System.currentTimeMillis() - downTime) < 250) {
-                            // Single tap -> Trigger Shizuku Drag Headshot at Dot Center
+                        if (dx <= 15 && dy <= 15 && (System.currentTimeMillis() - downTime) < 300) {
                             triggerDragAtDot();
                         } else {
-                            // Save new Fire Button position
                             prefs.edit()
                                     .putInt("dot_x", dotParams.x)
                                     .putInt("dot_y", dotParams.y)
@@ -193,13 +174,37 @@ public class OverlayService extends Service {
     }
 
     private void triggerDragAtDot() {
-        if (!dragHeadshotEnabled || shizukuInputService == null) return;
-        float centerX = dotParams.x + 55f;
-        float centerY = dotParams.y + 55f;
-        try {
-            shizukuInputService.performDragHeadshot(centerX, centerY, dragDistancePx, dragDurationMs);
-        } catch (RemoteException ignored) {
+        if (!dragHeadshotEnabled || isSwiping) return;
+        DragAccessibilityService service = DragAccessibilityService.getInstance();
+        if (service == null) {
+            Toast.makeText(this, "Accessibility Service ON kar bro!", Toast.LENGTH_SHORT).show();
+            return;
         }
+        isSwiping = true;
+
+        int[] loc = new int[2];
+        targetDotView.getLocationOnScreen(loc);
+        final float centerX = loc[0] + (targetDotView.getWidth() / 2f);
+        final float centerY = loc[1] + (targetDotView.getHeight() / 2f);
+
+        // Make dot untouchable so gesture hits the game's fire button underneath
+        dotParams.flags |= WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE;
+        windowManager.updateViewLayout(targetDotView, dotParams);
+
+        mainHandler.postDelayed(() -> {
+            service.performDragHeadshot(centerX, centerY, dragDistancePx, dragDurationMs);
+
+            mainHandler.postDelayed(() -> {
+                if (targetDotView != null && windowManager != null) {
+                    dotParams.flags &= ~WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE;
+                    try {
+                        windowManager.updateViewLayout(targetDotView, dotParams);
+                    } catch (Exception ignored) {
+                    }
+                }
+                isSwiping = false;
+            }, dragDurationMs + 80);
+        }, 20);
     }
 
     private void setupFloatingPanel() {
@@ -286,21 +291,11 @@ public class OverlayService extends Service {
         panelView.findViewById(R.id.btnClose).setOnClickListener(v -> stopSelf());
     }
 
-    private void bindShizukuService() {
-        if (Shizuku.pingBinder() && Shizuku.checkSelfPermission() == PackageManager.PERMISSION_GRANTED) {
-            Shizuku.bindUserService(userServiceArgs, shizukuConnection);
-        }
-    }
-
     @Override
     public void onDestroy() {
         super.onDestroy();
         isRunning = false;
-        if (shizukuInputService != null) {
-            try {
-                Shizuku.unbindUserService(userServiceArgs, shizukuConnection, true);
-            } catch (Exception ignored) {}
-        }
+        mainHandler.removeCallbacksAndMessages(null);
         if (windowManager != null) {
             if (panelView != null) windowManager.removeView(panelView);
             if (espOverlayView != null) windowManager.removeView(espOverlayView);
