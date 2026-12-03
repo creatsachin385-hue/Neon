@@ -46,11 +46,11 @@ public class OverlayService extends Service {
     private WindowManager.LayoutParams dotParams;
 
     private boolean dragHeadshotEnabled = false;
+    private boolean isDotLocked = false;
     private boolean isSwiping = false;
 
-    // Tuned for Unity / Free Fire MAX touch registration
-    private float dragDistancePx = 220f;
-    private int dragDurationMs = 120;
+    private float dragDistancePx = 380f;
+    private int dragDurationMs = 75;
 
     @Override
     public void onCreate() {
@@ -62,6 +62,8 @@ public class OverlayService extends Service {
         isRunning = true;
 
         prefs = getSharedPreferences(PREFS_NAME, MODE_PRIVATE);
+        dragDistancePx = prefs.getFloat("drag_power", 380f);
+
         startForegroundServiceNotification();
         windowManager = (WindowManager) getSystemService(WINDOW_SERVICE);
 
@@ -153,7 +155,6 @@ public class OverlayService extends Service {
                         float dx = Math.abs(event.getRawX() - touchX);
                         float dy = Math.abs(event.getRawY() - touchY);
                         if (dx < 15 && dy < 15 && (System.currentTimeMillis() - downTime) < 300) {
-                            // Restore panel
                             floatingBadgeView.setVisibility(View.GONE);
                             panelView.setVisibility(View.VISIBLE);
                         }
@@ -172,16 +173,11 @@ public class OverlayService extends Service {
         targetDotView.setTextColor(Color.WHITE);
         targetDotView.setTextSize(18f);
         targetDotView.setGravity(Gravity.CENTER);
-
-        GradientDrawable circle = new GradientDrawable();
-        circle.setShape(GradientDrawable.OVAL);
-        circle.setColor(Color.parseColor("#88FF1E2D"));
-        circle.setStroke(4, Color.parseColor("#00F0FF"));
-        targetDotView.setBackground(circle);
+        updateDotAppearance();
         targetDotView.setVisibility(View.GONE);
 
         dotParams = new WindowManager.LayoutParams(
-                110, 110,
+                115, 115,
                 WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
                 WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
                         | WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
@@ -194,41 +190,53 @@ public class OverlayService extends Service {
         targetDotView.setOnTouchListener(new View.OnTouchListener() {
             private int initX, initY;
             private float touchX, touchY;
-            private long downTime;
+            private boolean triggeredOnMove;
 
             @Override
             public boolean onTouch(View v, MotionEvent event) {
                 if (isSwiping) return false;
+
+                if (isDotLocked) {
+                    // LOCKED MODE: Slight upward flick or tap triggers instant boosted drag
+                    switch (event.getAction()) {
+                        case MotionEvent.ACTION_DOWN:
+                            touchX = event.getRawX();
+                            touchY = event.getRawY();
+                            triggeredOnMove = false;
+                            return true;
+                        case MotionEvent.ACTION_MOVE:
+                            if (!triggeredOnMove && (touchY - event.getRawY()) > 12f) {
+                                triggeredOnMove = true;
+                                triggerDragAtDot();
+                            }
+                            return true;
+                        case MotionEvent.ACTION_UP:
+                            if (!triggeredOnMove) {
+                                triggerDragAtDot();
+                            }
+                            return true;
+                    }
+                    return false;
+                }
+
+                // UNLOCKED MODE: Drag to place on game's Fire Button
                 switch (event.getAction()) {
                     case MotionEvent.ACTION_DOWN:
                         initX = dotParams.x;
                         initY = dotParams.y;
                         touchX = event.getRawX();
                         touchY = event.getRawY();
-                        downTime = System.currentTimeMillis();
                         return true;
-
                     case MotionEvent.ACTION_MOVE:
-                        float moveDx = Math.abs(event.getRawX() - touchX);
-                        float moveDy = Math.abs(event.getRawY() - touchY);
-                        if (moveDx > 15 || moveDy > 15) {
-                            dotParams.x = initX + (int) (event.getRawX() - touchX);
-                            dotParams.y = initY + (int) (event.getRawY() - touchY);
-                            windowManager.updateViewLayout(targetDotView, dotParams);
-                        }
+                        dotParams.x = initX + (int) (event.getRawX() - touchX);
+                        dotParams.y = initY + (int) (event.getRawY() - touchY);
+                        windowManager.updateViewLayout(targetDotView, dotParams);
                         return true;
-
                     case MotionEvent.ACTION_UP:
-                        float dx = Math.abs(event.getRawX() - touchX);
-                        float dy = Math.abs(event.getRawY() - touchY);
-                        if (dx <= 15 && dy <= 15 && (System.currentTimeMillis() - downTime) < 300) {
-                            triggerDragAtDot();
-                        } else {
-                            prefs.edit()
-                                    .putInt("dot_x", dotParams.x)
-                                    .putInt("dot_y", dotParams.y)
-                                    .apply();
-                        }
+                        prefs.edit()
+                                .putInt("dot_x", dotParams.x)
+                                .putInt("dot_y", dotParams.y)
+                                .apply();
                         return true;
                 }
                 return false;
@@ -236,6 +244,19 @@ public class OverlayService extends Service {
         });
 
         windowManager.addView(targetDotView, dotParams);
+    }
+
+    private void updateDotAppearance() {
+        GradientDrawable circle = new GradientDrawable();
+        circle.setShape(GradientDrawable.OVAL);
+        if (isDotLocked) {
+            circle.setColor(Color.parseColor("#5500F0FF"));
+            circle.setStroke(4, Color.parseColor("#FF1E2D"));
+        } else {
+            circle.setColor(Color.parseColor("#88FF1E2D"));
+            circle.setStroke(4, Color.parseColor("#00F0FF"));
+        }
+        targetDotView.setBackground(circle);
     }
 
     private void triggerDragAtDot() {
@@ -252,7 +273,6 @@ public class OverlayService extends Service {
         final float centerX = loc[0] + (targetDotView.getWidth() / 2f);
         final float centerY = loc[1] + (targetDotView.getHeight() / 2f);
 
-        // Hide dot & make untouchable so Android does not block the gesture
         targetDotView.setVisibility(View.INVISIBLE);
         dotParams.flags |= WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE;
         windowManager.updateViewLayout(targetDotView, dotParams);
@@ -272,8 +292,8 @@ public class OverlayService extends Service {
                     }
                 }
                 isSwiping = false;
-            }, dragDurationMs + 100);
-        }, 50);
+            }, dragDurationMs + 45);
+        }, 20);
     }
 
     private void setupFloatingPanel() {
@@ -344,6 +364,33 @@ public class OverlayService extends Service {
             targetDotView.setVisibility(checked ? View.VISIBLE : View.GONE);
         });
 
+        Switch swLockDot = panelView.findViewById(R.id.swLockDot);
+        swLockDot.setOnCheckedChangeListener((btn, checked) -> {
+            isDotLocked = checked;
+            updateDotAppearance();
+        });
+
+        Switch swCrosshair = panelView.findViewById(R.id.swCrosshair);
+        swCrosshair.setOnCheckedChangeListener((btn, checked) -> {
+            espOverlayView.showCrosshair = checked;
+            espOverlayView.postInvalidate();
+        });
+
+        SeekBar seekDragPower = panelView.findViewById(R.id.seekDragPower);
+        TextView tvDragPower = panelView.findViewById(R.id.tvDragPowerVal);
+        seekDragPower.setProgress((int) dragDistancePx);
+        tvDragPower.setText(String.valueOf((int) dragDistancePx));
+        seekDragPower.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+            @Override
+            public void onProgressChanged(SeekBar seekBar, int progress, boolean fromUser) {
+                dragDistancePx = Math.max(100, progress);
+                tvDragPower.setText(String.valueOf((int) dragDistancePx));
+                prefs.edit().putFloat("drag_power", dragDistancePx).apply();
+            }
+            @Override public void onStartTrackingTouch(SeekBar seekBar) {}
+            @Override public void onStopTrackingTouch(SeekBar seekBar) {}
+        });
+
         SeekBar seekFov = panelView.findViewById(R.id.seekAimFov);
         TextView tvFov = panelView.findViewById(R.id.tvAimFovVal);
         seekFov.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
@@ -357,13 +404,11 @@ public class OverlayService extends Service {
             @Override public void onStopTrackingTouch(SeekBar seekBar) {}
         });
 
-        // Minimize Button -> Collapse to RT Badge
         panelView.findViewById(R.id.btnMinimize).setOnClickListener(v -> {
             panelView.setVisibility(View.GONE);
             floatingBadgeView.setVisibility(View.VISIBLE);
         });
 
-        // Close Button
         panelView.findViewById(R.id.btnClose).setOnClickListener(v -> stopSelf());
     }
 
