@@ -49,8 +49,10 @@ public class OverlayService extends Service {
     private boolean isDotLocked = false;
     private boolean isSwiping = false;
 
-    private float dragDistancePx = 380f;
-    private int dragDurationMs = 75;
+    private float dragDistancePx = 420f;
+    private int dragDurationMs = 110;
+
+    private final Runnable restoreDotRunnable = this::restoreDotAfterSwipe;
 
     @Override
     public void onCreate() {
@@ -62,7 +64,7 @@ public class OverlayService extends Service {
         isRunning = true;
 
         prefs = getSharedPreferences(PREFS_NAME, MODE_PRIVATE);
-        dragDistancePx = prefs.getFloat("drag_power", 380f);
+        dragDistancePx = prefs.getFloat("drag_power", 420f);
 
         startForegroundServiceNotification();
         windowManager = (WindowManager) getSystemService(WINDOW_SERVICE);
@@ -190,30 +192,18 @@ public class OverlayService extends Service {
         targetDotView.setOnTouchListener(new View.OnTouchListener() {
             private int initX, initY;
             private float touchX, touchY;
-            private boolean triggeredOnMove;
 
             @Override
             public boolean onTouch(View v, MotionEvent event) {
                 if (isSwiping) return false;
 
                 if (isDotLocked) {
-                    // LOCKED MODE: Slight upward flick or tap triggers instant boosted drag
+                    // LOCKED MODE: Fire ONLY on ACTION_UP so finger is off screen and Android doesn't cancel gesture
                     switch (event.getAction()) {
                         case MotionEvent.ACTION_DOWN:
-                            touchX = event.getRawX();
-                            touchY = event.getRawY();
-                            triggeredOnMove = false;
-                            return true;
-                        case MotionEvent.ACTION_MOVE:
-                            if (!triggeredOnMove && (touchY - event.getRawY()) > 12f) {
-                                triggeredOnMove = true;
-                                triggerDragAtDot();
-                            }
                             return true;
                         case MotionEvent.ACTION_UP:
-                            if (!triggeredOnMove) {
-                                triggerDragAtDot();
-                            }
+                            triggerDragAtDot();
                             return true;
                     }
                     return false;
@@ -273,27 +263,34 @@ public class OverlayService extends Service {
         final float centerX = loc[0] + (targetDotView.getWidth() / 2f);
         final float centerY = loc[1] + (targetDotView.getHeight() / 2f);
 
+        // Hide dot & make untouchable so gesture hits the game's fire button underneath
         targetDotView.setVisibility(View.INVISIBLE);
         dotParams.flags |= WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE;
         windowManager.updateViewLayout(targetDotView, dotParams);
 
-        mainHandler.postDelayed(() -> {
-            service.performDragHeadshot(centerX, centerY, dragDistancePx, dragDurationMs);
+        // Safety fallback in case callback is delayed
+        mainHandler.removeCallbacks(restoreDotRunnable);
+        mainHandler.postDelayed(restoreDotRunnable, dragDurationMs + 350);
 
-            mainHandler.postDelayed(() -> {
-                if (targetDotView != null && windowManager != null) {
-                    dotParams.flags &= ~WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE;
-                    try {
-                        windowManager.updateViewLayout(targetDotView, dotParams);
-                        if (dragHeadshotEnabled) {
-                            targetDotView.setVisibility(View.VISIBLE);
-                        }
-                    } catch (Exception ignored) {
-                    }
+        mainHandler.postDelayed(() -> service.performDragHeadshot(
+                centerX, centerY, dragDistancePx, dragDurationMs,
+                () -> mainHandler.post(restoreDotRunnable)
+        ), 35);
+    }
+
+    private void restoreDotAfterSwipe() {
+        mainHandler.removeCallbacks(restoreDotRunnable);
+        if (targetDotView != null && windowManager != null) {
+            dotParams.flags &= ~WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE;
+            try {
+                windowManager.updateViewLayout(targetDotView, dotParams);
+                if (dragHeadshotEnabled) {
+                    targetDotView.setVisibility(View.VISIBLE);
                 }
-                isSwiping = false;
-            }, dragDurationMs + 45);
-        }, 20);
+            } catch (Exception ignored) {
+            }
+        }
+        isSwiping = false;
     }
 
     private void setupFloatingPanel() {
