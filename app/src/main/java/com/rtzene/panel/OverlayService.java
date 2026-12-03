@@ -37,17 +37,20 @@ public class OverlayService extends Service {
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
 
     private View panelView;
+    private TextView floatingBadgeView;
     private EspOverlayView espOverlayView;
     private TextView targetDotView;
 
     private WindowManager.LayoutParams panelParams;
+    private WindowManager.LayoutParams badgeParams;
     private WindowManager.LayoutParams dotParams;
 
     private boolean dragHeadshotEnabled = false;
     private boolean isSwiping = false;
 
-    private float dragDistancePx = 180f;
-    private int dragDurationMs = 60;
+    // Tuned for Unity / Free Fire MAX touch registration
+    private float dragDistancePx = 220f;
+    private int dragDurationMs = 120;
 
     @Override
     public void onCreate() {
@@ -64,6 +67,7 @@ public class OverlayService extends Service {
 
         setupEspCanvasLayer();
         setupFloatingPanel();
+        setupFloatingBadge();
         setupDraggableTargetDot();
     }
 
@@ -99,6 +103,67 @@ public class OverlayService extends Service {
                 PixelFormat.TRANSLUCENT
         );
         windowManager.addView(espOverlayView, canvasParams);
+    }
+
+    private void setupFloatingBadge() {
+        floatingBadgeView = new TextView(this);
+        floatingBadgeView.setText("RT");
+        floatingBadgeView.setTextColor(Color.WHITE);
+        floatingBadgeView.setTextSize(15f);
+        floatingBadgeView.setGravity(Gravity.CENTER);
+
+        GradientDrawable badgeBg = new GradientDrawable();
+        badgeBg.setShape(GradientDrawable.OVAL);
+        badgeBg.setColor(Color.parseColor("#E60A0A0E"));
+        badgeBg.setStroke(4, Color.parseColor("#FF1E2D"));
+        floatingBadgeView.setBackground(badgeBg);
+        floatingBadgeView.setVisibility(View.GONE);
+
+        badgeParams = new WindowManager.LayoutParams(
+                115, 115,
+                WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+                WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE,
+                PixelFormat.TRANSLUCENT
+        );
+        badgeParams.gravity = Gravity.TOP | Gravity.START;
+        badgeParams.x = 40;
+        badgeParams.y = 180;
+
+        floatingBadgeView.setOnTouchListener(new View.OnTouchListener() {
+            private int initX, initY;
+            private float touchX, touchY;
+            private long downTime;
+
+            @Override
+            public boolean onTouch(View v, MotionEvent event) {
+                switch (event.getAction()) {
+                    case MotionEvent.ACTION_DOWN:
+                        initX = badgeParams.x;
+                        initY = badgeParams.y;
+                        touchX = event.getRawX();
+                        touchY = event.getRawY();
+                        downTime = System.currentTimeMillis();
+                        return true;
+                    case MotionEvent.ACTION_MOVE:
+                        badgeParams.x = initX + (int) (event.getRawX() - touchX);
+                        badgeParams.y = initY + (int) (event.getRawY() - touchY);
+                        windowManager.updateViewLayout(floatingBadgeView, badgeParams);
+                        return true;
+                    case MotionEvent.ACTION_UP:
+                        float dx = Math.abs(event.getRawX() - touchX);
+                        float dy = Math.abs(event.getRawY() - touchY);
+                        if (dx < 15 && dy < 15 && (System.currentTimeMillis() - downTime) < 300) {
+                            // Restore panel
+                            floatingBadgeView.setVisibility(View.GONE);
+                            panelView.setVisibility(View.VISIBLE);
+                        }
+                        return true;
+                }
+                return false;
+            }
+        });
+
+        windowManager.addView(floatingBadgeView, badgeParams);
     }
 
     private void setupDraggableTargetDot() {
@@ -187,7 +252,8 @@ public class OverlayService extends Service {
         final float centerX = loc[0] + (targetDotView.getWidth() / 2f);
         final float centerY = loc[1] + (targetDotView.getHeight() / 2f);
 
-        // Make dot untouchable so gesture hits the game's fire button underneath
+        // Hide dot & make untouchable so Android does not block the gesture
+        targetDotView.setVisibility(View.INVISIBLE);
         dotParams.flags |= WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE;
         windowManager.updateViewLayout(targetDotView, dotParams);
 
@@ -199,12 +265,15 @@ public class OverlayService extends Service {
                     dotParams.flags &= ~WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE;
                     try {
                         windowManager.updateViewLayout(targetDotView, dotParams);
+                        if (dragHeadshotEnabled) {
+                            targetDotView.setVisibility(View.VISIBLE);
+                        }
                     } catch (Exception ignored) {
                     }
                 }
                 isSwiping = false;
-            }, dragDurationMs + 80);
-        }, 20);
+            }, dragDurationMs + 100);
+        }, 50);
     }
 
     private void setupFloatingPanel() {
@@ -288,6 +357,13 @@ public class OverlayService extends Service {
             @Override public void onStopTrackingTouch(SeekBar seekBar) {}
         });
 
+        // Minimize Button -> Collapse to RT Badge
+        panelView.findViewById(R.id.btnMinimize).setOnClickListener(v -> {
+            panelView.setVisibility(View.GONE);
+            floatingBadgeView.setVisibility(View.VISIBLE);
+        });
+
+        // Close Button
         panelView.findViewById(R.id.btnClose).setOnClickListener(v -> stopSelf());
     }
 
@@ -298,6 +374,7 @@ public class OverlayService extends Service {
         mainHandler.removeCallbacksAndMessages(null);
         if (windowManager != null) {
             if (panelView != null) windowManager.removeView(panelView);
+            if (floatingBadgeView != null) windowManager.removeView(floatingBadgeView);
             if (espOverlayView != null) windowManager.removeView(espOverlayView);
             if (targetDotView != null) windowManager.removeView(targetDotView);
         }
